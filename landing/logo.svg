@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<defs>
+<linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b1712"/><stop offset="1" stop-color="#0a0908"/></linearGradient>
+<linearGradient id="glass" x1=".15" y1="0" x2=".85" y2="1"><stop offset="0" stop-color="#ffe08a"/><stop offset=".55" stop-color="#ffbe3d"/><stop offset="1" stop-color="#ff9b17"/></linearGradient>
+<radialGradient id="halo" cx="50%" cy="44%" r="52%"><stop offset="0" stop-color="#ffb020" stop-opacity=".42"/><stop offset="1" stop-color="#ffb020" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="512" height="512" rx="116" fill="url(#tile)"/>
+<rect x="1.5" y="1.5" width="509" height="509" rx="114.5" fill="none" stroke="#ffffff" stroke-opacity=".09" stroke-width="3"/>
+<circle cx="256" cy="232" r="206" fill="url(#halo)"/>
+<path d="M256 86c-64.5 0-117 52.5-117 117 0 42 22 71.5 42 95 12.5 14.5 21 27 23 43h104c2-16 10.5-28.5 23-43 20-23.5 42-53 42-95 0-64.5-52.5-117-117-117z" fill="url(#glass)"/>
+<rect x="172" y="170" width="168" height="80" rx="40" fill="#14110d" fill-opacity=".93"/>
+<rect x="202" y="190" width="27" height="40" rx="13.5" fill="#fff6de"/>
+<rect x="283" y="190" width="27" height="40" rx="13.5" fill="#fff6de"/>
+<rect x="212" y="352" width="88" height="26" rx="13" fill="#e28d1f"/>
+<rect x="221" y="386" width="70" height="24" rx="12" fill="#c1741a"/>
+<rect x="233" y="416" width="46" height="21" rx="10.5" fill="#a25c14"/>
+</svg>

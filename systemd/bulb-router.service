@@ -1,0 +1,21 @@
+[Unit]
+Description=Bulb multi-tenant Telegram router
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=bulbbot
+WorkingDirectory=/srv/bulb-chat/router
+Environment="PATH=/opt/node24/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="HOME=/srv/bulb-chat"
+Environment="POTS_HOME=/srv/bulb-chat/.pots"
+Environment="BULB_MODEL=flyrouter/deepseek-v4.1-flash-1214-free"
+ExecStartPre=+/bin/sh -c "iptables -C INPUT -i docker0 -p tcp --dport 18803 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -i docker0 -p tcp --dport 18803 -j ACCEPT"
+ExecStart=/opt/node24/bin/node /srv/bulb-chat/router/router.mjs
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

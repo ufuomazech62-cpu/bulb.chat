@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /opt/node24/bin/node /opt/node24/lib/node_modules/pi-durable-bot/dist/cli/pots.js "$@"

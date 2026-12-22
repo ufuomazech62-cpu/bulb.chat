@@ -1,0 +1,88 @@
+#!/bin/bash
+# Bulb on-demand browser/computer. Sleeps (container stopped) when idle.
+# Owned by root; bulbbot may call it via sudo -n.
+set -euo pipefail
+
+IMAGE="ghcr.io/elie222/rakazo/computer:latest"
+NAME="bulb-browser"
+BASE="/srv/bulb-chat/browser"
+PROFILE="/srv/bulb-chat/browser-profile"
+ACTIVITY="$BASE/activity"
+IDLE_SEC="${BULB_BROWSER_IDLE_SEC:-900}"
+MAX_AWAKE_SEC="${BULB_BROWSER_MAX_AWAKE_SEC:-3600}"
+
+touch_activity() { mkdir -p "$BASE"; date +%s > "$ACTIVITY"; }
+age() {
+  [ -f "$ACTIVITY" ] || { echo 999999; return; }
+  echo $(( $(date +%s) - $(cat "$ACTIVITY") ))
+}
+running() { sudo docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null | grep -q true; }
+wait_ready() {
+  for _ in $(seq 1 60); do
+    if sudo docker exec "$NAME" curl -fsS -m 2 http://127.0.0.1:9229/json/version >/dev/null 2>&1 &&
+       grep -q ':5909' <(ss -ltn 2>/dev/null); then
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "browser did not become ready; see sudo docker logs $NAME" >&2
+  return 1
+}
+start() {
+  mkdir -p "$BASE/shots" "$PROFILE"
+  chown -R 1000:1000 "$BASE" "$PROFILE"
+  if ! sudo docker inspect "$NAME" >/dev/null 2>&1; then
+    sudo docker run -d --name "$NAME" --restart=no \
+      -p 127.0.0.1:5909:5909 -p 127.0.0.1:9229:9229 \
+      -v "$BASE:/opt/bulb-browser" \
+      -v "$PROFILE:/home/rakazo/.config/bulb-chromium" \
+      --shm-size=512m \
+      --entrypoint /opt/bulb-browser/init.sh "$IMAGE" >/dev/null
+  elif ! running; then
+    sudo docker start "$NAME" >/dev/null
+  fi
+  wait_ready
+  touch_activity
+  echo "awake (VNC 127.0.0.1:5909, CDP 127.0.0.1:9229)"
+}
+stop() {
+  if running; then sudo docker stop -t 5 "$NAME" >/dev/null; fi
+  echo "sleeping"
+}
+use_cdp() {
+  if ! running; then start >/dev/null; fi
+  touch_activity
+  sudo docker exec "$NAME" python3 /opt/bulb-browser/cdp.py "$@"
+}
+case "${1:-status}" in
+  start) start ;;
+  stop) stop ;;
+  status)
+    if running; then echo "awake (idle $(age)s)"; else echo "sleeping (idle $(age)s)"; fi
+    ;;
+  open|shot|eval|tabs) use_cdp "$@" ;;
+  idle-check)
+    if running; then
+      a=$(age)
+      # Count established connections to CDP or VNC (a person may be taking over).
+      vnc_conns=$(ss -tn 2>/dev/null | grep -cE 'ESTAB.*127\.0\.0\.1:5909' || true)
+      cdp_conns=$(sudo docker exec "$NAME" ss -tn 2>/dev/null | grep -cE 'ESTAB.*127\.0\.0\.1:9229' || true)
+      conns=$(( ${vnc_conns:-0} + ${cdp_conns:-0} ))
+      started_iso=$(sudo docker inspect -f '{{.State.StartedAt}}' "$NAME" 2>/dev/null || true)
+      started=$(date -d "$started_iso" +%s 2>/dev/null || echo 0)
+      up=$(( $(date +%s) - started ))
+      if [ "$a" -ge "$IDLE_SEC" ] && [ "${conns:-0}" -eq 0 ]; then
+        echo "idle ${a}s, no active sessions -> sleeping"
+        stop
+      elif [ "$up" -ge "$MAX_AWAKE_SEC" ]; then
+        echo "awake ${up}s (max) -> sleeping"
+        stop
+      else
+        echo "awake (idle ${a}s, conns ${conns:-0}, up ${up}s)"
+      fi
+    else
+      echo "sleeping"
+    fi
+    ;;
+  *) echo "usage: bulb-browser start|stop|status|open <url>|shot [name]|eval <js>|tabs|idle-check" >&2; exit 2 ;;
+esac

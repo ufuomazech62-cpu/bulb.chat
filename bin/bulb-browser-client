@@ -1,0 +1,23 @@
+#!/opt/node24/bin/node
+// In-container CLI for the tenant's own on-demand browser.
+const cmd = process.argv[2] || "status";
+const args = process.argv.slice(3);
+const body = JSON.stringify({ cmd, args });
+
+fetch(process.env.BULB_BROWSER_API + "/call", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "X-Bulb-Token": process.env.BULB_BROWSER_TOKEN || "",
+  },
+  body,
+})
+  .then(async (r) => {
+    const d = await r.json();
+    if (d.out) console.log(String(d.out).trimEnd());
+    process.exit(d.ok ? 0 : 1);
+  })
+  .catch((e) => {
+    console.error("browser unavailable:", String(e));
+    process.exit(1);
+  });

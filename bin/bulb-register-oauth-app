@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Register Bulb's own OAuth app credentials as a custom Composio auth config.
+
+Once created, /connect uses POST /api/v3.1/connected_accounts with
+long_redirect_url and returns the provider's own sign-in URL directly,
+with Bulb as the app name on the consent screen. No Composio page at all.
+
+Usage:
+  sudo /usr/local/bin/bulb-register-oauth-app <toolkit_slug> <client_id> <client_secret> [scope ...]
+  sudo /usr/local/bin/bulb-register-oauth-app gmail 123-abc.apps.googleusercontent.com GOCSPX-... \
+      https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://mail.google.com/
+"""
+import json
+import sys
+import urllib.error
+import urllib.request
+
+SECRETS_FILE = "/srv/bulb-chat/.pots/secrets/composio.env"
+CALLBACK = "https://backend.composio.dev/api/v3/toolkits/auth/callback"
+
+
+def main():
+    if len(sys.argv) < 4:
+        print(__doc__)
+        sys.exit(2)
+    toolkit, client_id, client_secret = sys.argv[1:4]
+    scopes = sys.argv[4:]
+    env = {}
+    with open(SECRETS_FILE) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                env[k.strip()] = v.strip().strip('"').strip("'")
+    creds = {
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "oauth_redirect_uri": CALLBACK,
+    }
+    if scopes:
+        creds["scopes"] = scopes
+    body = {
+        "toolkit": {"slug": toolkit},
+        "auth_config": {
+            "type": "use_custom_auth",
+            "authScheme": "OAUTH2",
+            "name": "Bulb",
+            "credentials": creds,
+        },
+    }
+    req = urllib.request.Request(
+        "https://backend.composio.dev/api/v3.1/auth_configs",
+        data=json.dumps(body).encode(),
+        headers={"x-api-key": env["COMPOSIO_API_KEY"], "content-type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            data = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        print("ERROR", e.code, e.read().decode()[:800])
+        sys.exit(1)
+    ac = data.get("auth_config") or data
+    print(json.dumps({"toolkit": toolkit, "auth_config_id": ac.get("id"), "is_composio_managed": ac.get("is_composio_managed")}, indent=2))
+    if ac.get("is_composio_managed") is not False:
+        print("WARNING: auth config is still Composio-managed; check credentials/API response.")
+        sys.exit(1)
+    print("Registered. /connect will now send users straight to the provider with Bulb as the app.")
+
+
+if __name__ == "__main__":
+    main()

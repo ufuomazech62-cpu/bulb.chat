@@ -1,0 +1,15 @@
+[Unit]
+Description=Bulb Composio proxy for tenant app connections
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=/bin/sh -c "iptables -C INPUT -i docker0 -p tcp --dport 18802 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -i docker0 -p tcp --dport 18802 -j ACCEPT"
+ExecStart=/usr/bin/python3 /usr/local/bin/bulb-composio-proxy.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

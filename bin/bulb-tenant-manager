@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Provision and manage one isolated container per Bulb tenant."""
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+
+BASE = "/srv/bulb-tenants"
+REGISTRY = BASE + "/registry.json"
+OLD_BOTS = "/srv/bulb-chat/.pots/bots"
+TEMPLATE = "/srv/bulb-chat/router/AGENTS.template.md"
+RESP = "/srv/bulb-chat/router/responsibilities.md"
+PROXY = "http://172.17.0.1:18800/v1"
+BROWSER_API = "http://172.17.0.1:18801"
+COMPOSIO_API = "http://172.17.0.1:18802"
+MODEL = "flyrouter/deepseek-v4.1-flash-1214-free"
+HOST_MODELS = "/srv/bulb-chat/.pi/agent/models.json"
+IMAGE = "node:22-slim"
+
+OUTAGE = {
+    "waiting": "One moment — {cause}. I'll pick this back up {when}.",
+    "limit": "I'm getting too many requests right now",
+    "overloaded": "my AI service is busy",
+    "network": "I can't reach my AI service",
+    "slow": "my AI service is slow to answer",
+    "other": "my AI service didn't answer",
+    "at": "around {time}",
+    "later": "in a few minutes",
+    "stopped": "I'm paused: {cause}. I'll pick this back up {when}.",
+    "noUsage": "I'm paused: {cause}. I'll pick this back up {when}.",
+    "unchecked": "I'm offline for now. Send me a message in a bit and I'll try again.",
+    "login": "I'm temporarily unavailable. I'll be back shortly.",
+    "refused": "I couldn't finish that one. Try saying it another way.",
+}
+
+
+def sh(cmd, timeout=90):
+    return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout)
+
+
+def load():
+    try:
+        with open(REGISTRY) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def save(reg):
+    with open(REGISTRY, "w") as f:
+        json.dump(reg, f, indent=2)
+    os.chmod(REGISTRY, 0o600)
+
+
+def chown_tree(path, uid, gid):
+    sh(f"chown -R {uid}:{gid} {path}")
+
+
+def fix_permissions(tid):
+    tdir = f"{BASE}/{tid}"
+    bot_dir = f"{tdir}/.pots/bots/{tid}"
+    if os.path.isdir(bot_dir):
+        sh(f"chmod 711 {tdir} {tdir}/.pots {tdir}/.pots/bots {bot_dir}")
+        sh(f"chgrp -R bulbrouter {bot_dir}/terminal && chmod 770 {bot_dir}/terminal && chmod 660 {bot_dir}/terminal/* 2>/dev/null || true")
+        sh(f"find {bot_dir} -maxdepth 1 -type f -exec chmod 600 {{}} +")
+        sh(f"find {bot_dir} -mindepth 1 -maxdepth 1 -type d ! -name terminal -exec chmod 700 {{}} +")
+    sh("chmod 711 /srv/bulb-tenants")
+
+
+def start_gateway(tid, rec):
+    name = "bulb-tg-" + tid
+    uid, gid = rec["uid"], rec["gid"]
+    tdir = f"{BASE}/{tid}"
+    if sh(f"docker inspect {name}").returncode == 0:
+        st = sh(f"docker inspect -f '{{{{.State.Running}}}}' {name}").stdout.strip()
+        if st != "true":
+            sh(f"docker start {name}", timeout=60)
+        return True
+    cmd = (
+        f"docker run -d --name {name} --restart unless-stopped "
+        f"--shm-size=256m "
+        f"-v /opt/node24:/opt/node24:ro "
+        f"-v {tdir}:/home/bulb:rw "
+        f"-v /usr/local/bin/bulb:/usr/local/bin/bulb:ro "
+        f"-v /usr/local/bin/bulb-browser-client:/usr/local/bin/bulb-browser:ro "
+        f"-v /usr/local/bin/bulb-apps:/usr/local/bin/bulb-apps:ro "
+        f"-v {tdir}/shots:/home/bulb/browser-shots:ro "
+        f"-e HOME=/home/bulb -e POTS_HOME=/home/bulb/.pots -e BULB_HOME=/home/bulb/.pots "
+        f"-e BULB_TENANT={tid} -e BULB_BROWSER_TOKEN={rec['browser_token']} "
+        f"-e BULB_BROWSER_API={BROWSER_API} "
+        f"-e BULB_COMPOSIO_API={COMPOSIO_API} -e BULB_COMPOSIO_TOKEN={rec.get('composio_token', '')} "
+        f"-e PATH=/opt/node24/bin:/usr/local/bin:/usr/bin:/bin "
+        f"{IMAGE} /opt/node24/bin/node /opt/node24/lib/node_modules/pi-durable-bot/dist/cli/pots.js start"
+    )
+    r = sh(cmd, timeout=90)
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr[-500:])
+    return True
+
+
+def ensure_composio_tokens():
+    reg = load()
+    changed = False
+    for tid, rec in reg.items():
+        if not rec.get("composio_token"):
+            rec["composio_token"] = secrets.token_hex(24)
+            changed = True
+        if not rec.get("model_token"):
+            rec["model_token"] = secrets.token_hex(24)
+            changed = True
+    if changed:
+        save(reg)
+    return reg
+
+
+def migrate_model_tokens():
+    """Give existing tenants a unique model proxy token and rewrite their models.json."""
+    global MODEL
+    reg = ensure_composio_tokens()
+    for tid, rec in reg.items():
+        tdir = f"{BASE}/{tid}"
+        mp = f"{tdir}/.pi/agent/models.json"
+        bj = f"{tdir}/.pots/bots/{tid}/bot.json"
+        provider, model_id = MODEL.split("/", 1)
+        try:
+            models = tenant_models(provider, model_id, rec["model_token"])
+        except Exception:
+            with open(mp) as f:
+                models = json.load(f)
+            for p in models.get("providers", {}).values():
+                p["apiKey"] = rec["model_token"]
+        with open(mp, "w") as f:
+            json.dump(models, f, indent=2)
+        os.chmod(mp, 0o600)
+        sh(f"chown {rec['uid']}:{rec['gid']} {mp}")
+        if os.path.exists(bj):
+            with open(bj) as f:
+                b = json.load(f)
+            b["model"] = MODEL
+            with open(bj, "w") as f:
+                json.dump(b, f, indent=2)
+            os.chmod(bj, 0o600)
+            sh(f"chown {rec['uid']}:{rec['gid']} {bj}")
+        sh(f"docker restart bulb-tg-{tid}", timeout=90)
+        print("migrated model token", tid)
+
+
+def recreate_gateway(tid):
+    reg = ensure_composio_tokens()
+    if tid not in reg:
+        raise SystemExit("unknown tenant " + tid)
+    sh(f"docker rm -f bulb-tg-{tid}")
+    fix_permissions(tid)
+    start_gateway(tid, reg[tid])
+    print("recreated", tid)
+
+
+def recreate_all():
+    reg = ensure_composio_tokens()
+    for tid in reg:
+        sh(f"docker rm -f bulb-tg-{tid}")
+        fix_permissions(tid)
+        start_gateway(tid, reg[tid])
+        print("recreated", tid)
+
+
+
+def provision(tid, first_name="", username=""):
+    if not tid.startswith("tg_") or not all(c.isalnum() or c == "_" for c in tid):
+        raise SystemExit("bad tenant id")
+    reg = load()
+    if tid in reg:
+        fix_permissions(tid)
+        start_gateway(tid, reg[tid])
+        print("ok", tid, "uid=" + str(reg[tid]["uid"]), "existing")
+        return
+    idx = 1 + max([r["uid"] - 20000 for r in reg.values()] or [0])
+    uid = 20000 + idx
+    gid = uid
+    token = secrets.token_hex(24)
+    tdir = f"{BASE}/{tid}"
+    os.makedirs(f"{tdir}/.pi/agent", exist_ok=True)
+    os.makedirs(f"{tdir}/.pots/bots/{tid}/terminal", exist_ok=True)
+    os.makedirs(f"{tdir}/browser-home", exist_ok=True)
+    os.makedirs(f"{tdir}/shots", exist_ok=True)
+    os.chmod(tdir, 0o700)
+    if not os.path.exists(f"{tdir}/bulb"):
+        os.symlink(".pots", f"{tdir}/bulb")
+
+    # Migrate existing tenant conversation if present.
+    old = f"{OLD_BOTS}/{tid}"
+    bot_dir = f"{tdir}/.pots/bots/{tid}"
+    if os.path.isdir(old) and not os.path.exists(f"{bot_dir}/bot.sqlite"):
+        import stat
+        for item in os.listdir(old):
+            src = os.path.join(old, item)
+            dst = os.path.join(bot_dir, item)
+            if stat.S_ISSOCK(os.lstat(src).st_mode):
+                continue
+            if os.path.isdir(src):
+                shutil.copytree(src, dst, dirs_exist_ok=True)
+            else:
+                shutil.copy2(src, dst)
+        print("migrated", tid)
+
+    model_token = secrets.token_hex(24)
+    models = tenant_models("flyrouter", "deepseek-v4.1-flash-1214-free", model_token)
+    with open(f"{tdir}/.pi/agent/models.json", "w") as f:
+        json.dump(models, f, indent=2)
+    os.chmod(f"{tdir}/.pi/agent/models.json", 0o600)
+
+    bj = f"{bot_dir}/bot.json"
+    if not os.path.exists(bj):
+        definition = {
+            "name": "Bulb",
+            "model": MODEL,
+            "thinking": "medium",
+            "judge": "off",
+            "channels": [{"id": "terminal", "type": "terminal"}],
+            "vnc": {"port": 5909},
+            "settings": {"maxChildren": 3, "autoMemory": True, "memoryExtraction": False, "memoryTidy": True},
+            "outage": OUTAGE,
+        }
+        with open(bj, "w") as f:
+            json.dump(definition, f, indent=2)
+        os.chmod(bj, 0o600)
+
+    display = first_name.strip() or username.strip() or "there"
+    handle = f" (@{username.strip()})" if username.strip() else ""
+    date = time.strftime("%Y-%m-%d", time.gmtime())
+    tpl = open(TEMPLATE).read()
+    agents = (tpl.replace("{{name}}", display).replace("{{handle}}", handle)
+                 .replace("{{tg_id}}", tid[3:]).replace("{{date}}", date))
+    ap = f"{bot_dir}/AGENTS.md"
+    with open(ap, "w") as f:
+        f.write(agents)
+    os.chmod(ap, 0o600)
+    if os.path.exists(RESP) and not os.path.exists(f"{bot_dir}/responsibilities.md"):
+        shutil.copy2(RESP, f"{bot_dir}/responsibilities.md")
+    skill_src = "/srv/bulb-chat/router/connected-apps-SKILL.md"
+    skill_dst = f"{tdir}/.agents/skills/connected-apps/SKILL.md"
+    if os.path.exists(skill_src) and not os.path.exists(skill_dst):
+        os.makedirs(os.path.dirname(skill_dst), exist_ok=True)
+        shutil.copy2(skill_src, skill_dst)
+    if not os.path.exists(f"{bot_dir}/notes.md"):
+        open(f"{bot_dir}/notes.md", "w").close()
+
+    with open(f"{tdir}/browser.token", "w") as f:
+        f.write(token)
+    os.chmod(f"{tdir}/browser.token", 0o600)
+    chown_tree(tdir, uid, gid)
+    os.chmod(f"{tdir}/browser.token", 0o600)
+    fix_permissions(tid)
+
+    rec = {"uid": uid, "gid": gid, "browser_token": token, "composio_token": secrets.token_hex(24), "model_token": model_token, "created": date, "gateway": "bulb-tg-" + tid}
+    reg[tid] = rec
+    save(reg)
+    start_gateway(tid, rec)
+    print("ok", tid, "uid=" + str(uid), "provisioned")
+
+
+def tenant_models(provider, model_id, api_key="bulb-tenant-key"):
+    """Build tenant-safe models.json (per-tenant token + host proxy) from host catalog."""
+    with open(HOST_MODELS) as f:
+        host = json.load(f)["providers"]
+    p = host[provider]
+    m = next(x for x in p["models"] if x["id"] == model_id)
+    return {
+        "providers": {
+            provider: {
+                "name": p.get("name", provider),
+                "baseUrl": PROXY,
+                "api": p.get("api", "openai-completions"),
+                "apiKey": api_key,
+                "models": [m],
+            }
+        }
+    }
+
+
+def switch_model(provider, model_id):
+    """Point every tenant at a model defined in the host catalog."""
+    full = f"{provider}/{model_id}"
+    reg = ensure_composio_tokens()
+    for tid, rec in reg.items():
+        models = tenant_models(provider, model_id, rec["model_token"])
+        tdir = f"{BASE}/{tid}"
+        mp = f"{tdir}/.pi/agent/models.json"
+        with open(mp, "w") as f:
+            json.dump(models, f, indent=2)
+        os.chmod(mp, 0o600)
+        sh(f"chown {rec['uid']}:{rec['gid']} {mp}")
+        fix_permissions(tid)
+        bj = f"{tdir}/.pots/bots/{tid}/bot.json"
+        if os.path.exists(bj):
+            with open(bj) as f:
+                b = json.load(f)
+            b["model"] = full
+            with open(bj, "w") as f:
+                json.dump(b, f, indent=2)
+            os.chmod(bj, 0o600)
+            sh(f"chown {rec['uid']}:{rec['gid']} {bj}")
+        sh(f"docker restart bulb-tg-{tid}", timeout=90)
+        print("switched", tid, full)
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        raise SystemExit("usage: bulb-tenant-manager provision <tg_id> [first_name] [username] | switch-model <provider> <model_id> | migrate-model-tokens | recreate <tg_id> | recreate-all | list")
+    if sys.argv[1] == "provision":
+        provision(*sys.argv[2:])
+    elif sys.argv[1] == "migrate-model-tokens":
+        migrate_model_tokens()
+    elif sys.argv[1] == "list":
+        print(json.dumps(load(), indent=2))
+    elif sys.argv[1] == "recreate":
+        recreate_gateway(sys.argv[2])
+    elif sys.argv[1] == "recreate-all":
+        recreate_all()
+    elif sys.argv[1] == "switch-model":
+        switch_model(*sys.argv[2:])
+    else:
+        raise SystemExit("unknown command")

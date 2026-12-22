@@ -1,0 +1,6 @@
+[Unit]
+Description=Put idle Bulb browser to sleep
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/bulb-browser idle-check
