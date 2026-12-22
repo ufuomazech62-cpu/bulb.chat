@@ -52,6 +52,17 @@ All live secrets stay on the host, mode 600, owned by `bulbbot`:
 
 Tenants only ever receive per-tenant proxy tokens and a dummy model key.
 
+## Activate the Telegram bot
+
+The router is installed and enabled, but it needs a bot token of its own (one poller per token — never share another bot's):
+
+```sh
+# create a bot with @BotFather (/newbot), then on the VM:
+sudo bulb-set-token <token> <bot_username_without_@>
+```
+
+That writes `/srv/bulb-chat/.pots/secrets/telegram-bulb.env`, pins `BULB_BOT_USERNAME` for the unit and restarts `bulb-router.service`. The first message to the bot provisions that person's tenant container automatically.
+
 ## Deploy
 
 `deploy.sh` syncs this repo onto a provisioned VM (timestamped backup of every replaced file, then a restart of the four units):
