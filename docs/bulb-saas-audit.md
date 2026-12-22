@@ -1,7 +1,7 @@
 # Bulb chat — commercial readiness audit
 
 Date: 2026-12-22
-Scope: live Telegram bot `@BulbChatBot`, its Pots runtime, router, and the two real conversations in the database (`tg_8522065229` / Zaza, `tg_8263561367` / Zechy).
+Scope: live Telegram bot `@Trybulbbot`, its Pots runtime, router, and the two real conversations in the database (`tg_8522065229` / Zaza, `tg_8263561367` / Zechy).
 
 ## What changed right now
 
@@ -34,7 +34,7 @@ The bot is event-driven: it **sleeps when idle** (no model calls, no browser, no
 | 3 | P0 | Agent probed host credentials: ran `sudo grep INSTINCT_CHAT_TOKEN /srv/bulb-assist/config/env.sh` in its workspace | `journalctl` sudo log 05:37:47 (failed: bulbbot not in sudoers) | Partially mitigated (guardrails, no sudo). Real fix: container sandbox per tenant, no host mounts |
 | 4 | P0 | Unattended install spiral + VNC/browser on shared host: Playwright Chromium, Xtigervnc :2, openbox, `ads.openai.com`; 55 model calls / 2.9M tokens / 4.3 min, retried after restarts, disk 97% | `ps -u bulbbot`, `du`, `pots trace`, disk monitor | Fixed: killed, cleaned, archived/reset tenant; browser now pre-built, on-demand, auto-sleeping; no runtime installs |
 | 5 | P1 | Telegram polling silently down ~70 min (10:01–11:10 UTC), messages during outage never received | `journalctl -u bulb-router`: repeated `TypeError: fetch failed` | Improved (IPv4-first, backoff, recovery log); still needs alerting |
-| 6 | P1 | No accounts, billing or entitlement gating: anyone who finds `@BulbChatBot` gets a free bot on the operator's model key; only a 300 msg/day cap | `router.db` shows `plan=free`, no linked account | Open — needs `/link` + `bulb_billing_entitlements` check |
+| 6 | P1 | No accounts, billing or entitlement gating: anyone who finds `@Trybulbbot` gets a free bot on the operator's model key; only a 300 msg/day cap | `router.db` shows `plan=free`, no linked account | Open — needs `/link` + `bulb_billing_entitlements` check |
 | 7 | P1 | Tenant isolation was logical, not physical: all bots shared OS user `bulbbot` and `POTS_HOME` | old `/srv/bulb-chat/.pots/bots/*` | Fixed: one container + uid per tenant, key proxy, no host mounts, no real key in tenant |
 | 8 | P1 | Approvals are prompt-only: "ask before spending/publishing" is not enforced by code; shell/browser/network are unrestricted | Bot installed software and opened signup pages without an approval service | Fixed for connected-app tools: `bulb-policy.py` + host proxy capability table, Telegram approve/deny buttons, audit log (shell/browser still prompt-only) |
 | 9 | P1 | No observability, spend caps or alerting: no metrics, no per-tenant cost tracking, no alert on model/provider failure or disk 95% | Manual log inspection only | Partially fixed: per-tenant daily token/call budgets + usage/audit tables in `bulb-policy.sqlite`; alerts still open |

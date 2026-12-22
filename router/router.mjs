@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Bulb multi-tenant Telegram router for Pots (pi-durable-bot).
-// One public Telegram bot (@BulbChatBot) serves many people. Every Telegram
+// One public Telegram bot (@Trybulbbot) serves many people. Every Telegram
 // user gets their own isolated Pots bot (own folder, memory, workspace, SQLite
 // log) inside the shared gateway, and this router bridges Telegram <-> that
 // bot's terminal channel.
@@ -24,7 +24,7 @@ const RESPONSIBILITIES_FILE = path.join(ROUTER_DIR, "responsibilities.md");
 const BOT_MODEL = process.env.BULB_MODEL || "flyrouter/deepseek-v4.1-flash-1214-free";
 const DAILY_LIMIT = Number(process.env.BULB_DAILY_LIMIT || 300);
 const TG_API_BASE = process.env.TG_API_BASE || "https://api.telegram.org";
-const BOT_USERNAME = process.env.BULB_BOT_USERNAME || "BulbChatBot";
+const BOT_USERNAME = process.env.BULB_BOT_USERNAME || "Trybulbbot";
 
 function log(message, data = {}) {
   console.log(JSON.stringify({ time: new Date().toISOString(), service: "bulb-router", message, ...data }));

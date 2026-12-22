@@ -5,7 +5,7 @@
 This repo is the whole stack: the multi-tenant Telegram router, the tenant containers, the model and Composio proxies, the policy engine, and the landing page.
 
 - Live: **https://chat.bulb.advybe.space/**
-- Telegram: **https://t.me/BulbChatBot**
+- Telegram: **https://t.me/Trybulbbot**
 
 ## How it works
 
@@ -27,7 +27,7 @@ Telegram user ──▶ router (long poll, one public bot)
 
 | Path | Role |
 |---|---|
-| `router/router.mjs` | Public Telegram bot (`@BulbChatBot`), tenant provisioning, Telegram ↔ tenant bridge, onboarding, local API on `18803` |
+| `router/router.mjs` | Public Telegram bot (`@Trybulbbot`), tenant provisioning, Telegram ↔ tenant bridge, onboarding, local API on `18803` |
 | `router/admin.mjs` | Ops CLI (`list`, etc.) |
 | `router/AGENTS.template.md`, `router/connected-apps-SKILL.md`, `router/responsibilities.md` | Tenant agent persona and app skills |
 | `bin/bulb-tenant-manager` | Allocates uid/dir/tokens, starts `bulb-tg-<tg_id>` containers, switches models |

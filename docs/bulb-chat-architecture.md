@@ -6,7 +6,7 @@ Last updated: 2026-12-22
 
 | Piece | Where | What it does |
 | --- | --- | --- |
-| `bulb-router.service` | systemd, user `bulbbot`, `/srv/bulb-chat/router/router.mjs` | Owns the public Telegram bot token (`@BulbChatBot`), provisions an isolated container per Telegram user, and bridges Telegram ↔ that tenant's terminal channel. |
+| `bulb-router.service` | systemd, user `bulbbot`, `/srv/bulb-chat/router/router.mjs` | Owns the public Telegram bot token (`@Trybulbbot`), provisions an isolated container per Telegram user, and bridges Telegram ↔ that tenant's terminal channel. |
 | `bulb-tg-<tg_id>` containers | Docker, one per tenant, `/srv/bulb-tenants/<tg_id>/` | Each customer's own Bulb gateway + bot: own filesystem, memory, workspace, SQLite log, own Chromium profile, own OS uid. Only its own directory and read-only runtime are mounted. |
 | `bulb-key-proxy.service` | systemd, `172.17.0.1:18800` (docker bridge only) | Routes each request to the upstream provider that owns the requested model, injects the real API key from the host catalog, and falls back to the next provider (SubQ) when the free FlyRouter pool returns capacity/rate-limit errors. Tenant `models.json` contains only a dummy key + proxy URL; agents never see the operator key. |
 | `bulb-composio-proxy.service` | systemd, `172.17.0.1:18802` (docker bridge only) | Holds the real Composio API key and scopes every call to the calling tenant's Composio `user_id` (`bulb:<tg_id>`). Tenants authenticate with a per-tenant `composio_token`; the router uses an admin token. |
@@ -14,8 +14,8 @@ Last updated: 2026-12-22
 | `bulb-tenant-manager` | `/usr/local/bin/bulb-tenant-manager` (root, `sudo -n` for `bulbbot`) | Allocates uid, directory, proxy config, browser and Composio tokens, migrates old data, starts/recreates tenant containers. |
 | `bulb-apps` | `/usr/local/bin/bulb-apps` (mounted read-only in tenants) | In-chat CLI the agent uses to list/connect apps and search/execute Composio tools on the tenant's connected accounts. |
 | Node 24.24.0 | `/opt/node24/bin/node` (mounted read-only) | Runtime for Pots and the router (VM is aarch64). |
-| Public Telegram bot | [@BulbChatBot](https://t.me/BulbChatBot) | Single entry point on the landing page ("Message Bulb"). |
-| Landing page | `https://chat.bulb.advybe.space/` (`/srv/bulb-chat-landing`) | Bulb copy, CTA opens `t.me/BulbChatBot`. |
+| Public Telegram bot | [@Trybulbbot](https://t.me/Trybulbbot) | Single entry point on the landing page ("Message Bulb"). |
+| Landing page | `https://chat.bulb.advybe.space/` (`/srv/bulb-chat-landing`) | Bulb copy, CTA opens `t.me/Trybulbbot`. |
 
 ## On-demand browser / sleeping compute
 
@@ -25,7 +25,7 @@ Agents are event-driven and sleep between messages. No browser, desktop or VNC r
 
 One Telegram bot, many isolated agents:
 
-1. A person messages `@BulbChatBot`.
+1. A person messages `@Trybulbbot`.
 2. `bulb-router` looks up their Telegram user id in `/srv/bulb-chat/router/router.db`.
 3. First contact → it calls `bulb-tenant-manager provision tg_<id>`, which creates `/srv/bulb-tenants/<id>/` with a dedicated uid (20001+), `.pi/agent/models.json` (dummy key + key proxy), `browser.token`, a `composio_token` in the registry, `browser-home/`, `shots/`, and starts container `bulb-tg-<id>` from `node:22-slim` with the read-only `/opt/node24` runtime and CLIs mounted.
 4. Inside the container, bot `tg_<id>` has its own `bot.json`, `AGENTS.md` (short, consumer-friendly Bulb persona; upstream Pots behavior restored and rebranded `pots` → `bulb`), `responsibilities.md`, `notes.md`, `bot.sqlite`, `memory/`, `workspace/`.
@@ -108,7 +108,7 @@ bulb-apps status <connection_id>        # check a link
 - Logs: `sudo journalctl -u bulb-router.service -f`, `sudo journalctl -u bulb-key-proxy.service -f`, `sudo journalctl -u bulb-composio-proxy.service -f`, `sudo docker logs -f bulb-tg-<tg_id>`.
 - Restart: `sudo systemctl restart bulb-router.service bulb-key-proxy.service bulb-composio-proxy.service bulb-browserd.service`.
 - After changing tenant env or mounts, recreate containers with `sudo /usr/local/bin/bulb-tenant-manager recreate-all`.
-- The old `bulb-assist-agent` container was stopped and its restart policy set to `no`; it was polling the same Telegram token, which Telegram allows only once. `docker start bulb-assist-agent` would break `@BulbChatBot` until it is stopped again.
+- The old `bulb-assist-agent` container was stopped and its restart policy set to `no`; it was polling the same Telegram token, which Telegram allows only once. `docker start bulb-assist-agent` would break `@Trybulbbot` until it is stopped again.
 
 ## Commercial hardening path (next steps)
 
